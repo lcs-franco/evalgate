@@ -54,7 +54,14 @@ def test_run_writes_a_run_record_with_scores_and_pass_rates(
     assert first["id"] == "b-1"
     assert first["category"] == "billing"
     assert first["output"] == {"category": "billing", "summary": "Charged twice."}
-    assert first["scores"] == [{"scorer": "exact_match:category", "blocking": True, "passed": True}]
+    assert [
+        (score["scorer"], score["blocking"], score.get("passed")) for score in first["scores"]
+    ] == [
+        ("exact_match:category", True, True),
+        ("judge:summary", True, True),
+        ("latency", False, None),
+        ("token_usage", False, None),
+    ]
     assert first["passed"] is True
     assert first["error"] is None
     assert (first["input_tokens"], first["output_tokens"], first["latency_ms"]) == (120, 30, 42.0)
@@ -95,7 +102,7 @@ def test_output_that_cannot_be_parsed_or_validated_fails_the_case_with_the_reaso
     for failed in (broken, bad_category, missing):
         assert failed["passed"] is False
         assert failed["output"] is None
-        assert failed["scores"] == []
+        assert [score["type"] for score in failed["scores"]] == ["latency", "token_usage"]
     assert "not valid JSON" in broken["error"]
     assert broken["raw_output"] == "Sure! The category is billing."
     assert (

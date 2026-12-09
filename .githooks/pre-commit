@@ -1,0 +1,5 @@
+#!/bin/sh
+# Fast checks only; mypy and the tests run in CI.
+set -e
+uv run --quiet ruff format --check
+uv run --quiet ruff check

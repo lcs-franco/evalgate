@@ -4,5 +4,6 @@ A regression gate for LLM-powered features. See issue #1 for the plan; full onbo
 
 ```sh
 uv sync
+git config core.hooksPath .githooks  # ruff format and lint before each commit
 uv run evalgate run examples/support_email_classifier/feature.yaml
 ```

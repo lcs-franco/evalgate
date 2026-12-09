@@ -29,6 +29,13 @@ class CaseResult(BaseModel):
     latency_ms: float
 
 
+class JudgeRecord(BaseModel):
+    scorer: str
+    model: str
+    prompt_version: str
+    prompt_hash: str
+
+
 class CategoryTotals(BaseModel):
     passed: int
     total: int
@@ -45,6 +52,7 @@ class RunRecord(BaseModel):
     prompt_version: str
     prompt_hash: str
     model: str
+    judges: list[JudgeRecord]
     golden_dataset_version: str
     git: GitInfo
     timestamp: datetime.datetime

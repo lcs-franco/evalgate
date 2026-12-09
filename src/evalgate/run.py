@@ -10,9 +10,21 @@ from evalgate.config import FeatureConfig, load_config, load_feature
 from evalgate.contracts import FeatureUnderTest, LLMClient, PromptVersion, StructuredLLM
 from evalgate.errors import InvalidOutputError
 from evalgate.golden import Case, load_golden_dataset
+from evalgate.judge import Judge, load_judge
 from evalgate.prompts import load_prompt_version
 from evalgate.record import CaseResult, RunRecord, compute_totals, read_git_info
-from evalgate.scorers import score
+from evalgate.scorers import (
+    ExactMatchConfig,
+    ExactMatchResult,
+    JudgeConfig,
+    LatencyConfig,
+    LatencyResult,
+    ScoreResult,
+    TokenUsageConfig,
+    TokenUsageResult,
+)
+
+type Scorer = ExactMatchConfig | Judge | LatencyConfig | TokenUsageConfig
 
 
 def run_feature(config_path: Path, *, llm: LLMClient, out_dir: Path) -> Path:
@@ -29,12 +41,17 @@ def run_feature(config_path: Path, *, llm: LLMClient, out_dir: Path) -> Path:
         feature.output_type,
     )
 
+    scorers: list[Scorer] = [
+        load_judge(scorer, feature_dir) if isinstance(scorer, JudgeConfig) else scorer
+        for scorer in config.scorers
+    ]
+
     dataset = load_golden_dataset(
         feature_dir / config.golden_dataset, feature.input_type, feature.output_type
     )
 
     started_at = datetime.datetime.now(datetime.UTC)
-    cases = asyncio.run(_run_cases(dataset.cases, feature, prompt, config, llm))
+    cases = asyncio.run(_run_cases(dataset.cases, feature, prompt, config, scorers, llm))
 
     record = RunRecord(
         run_id=f"{started_at:%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}",
@@ -42,6 +59,7 @@ def run_feature(config_path: Path, *, llm: LLMClient, out_dir: Path) -> Path:
         prompt_version=prompt.id,
         prompt_hash=prompt_hash,
         model=config.model,
+        judges=[scorer.record() for scorer in scorers if isinstance(scorer, Judge)],
         golden_dataset_version=dataset.version,
         git=read_git_info(feature_dir),
         timestamp=started_at,
@@ -61,9 +79,10 @@ async def _run_cases(
     feature: FeatureUnderTest[Any, Any],
     prompt: PromptVersion,
     config: FeatureConfig,
+    scorers: list[Scorer],
     client: LLMClient,
 ) -> list[CaseResult]:
-    return [await _run_case(case, feature, prompt, config, client) for case in cases]
+    return [await _run_case(case, feature, prompt, config, scorers, client) for case in cases]
 
 
 async def _run_case(
@@ -71,6 +90,7 @@ async def _run_case(
     feature: FeatureUnderTest[Any, Any],
     prompt: PromptVersion,
     config: FeatureConfig,
+    scorers: list[Scorer],
     client: LLMClient,
 ) -> CaseResult:
     structured_llm = StructuredLLM(client, config.model)
@@ -82,13 +102,26 @@ async def _run_case(
     except InvalidOutputError as error:
         error_reason = error.reason
 
-    scores = (
-        []
-        if output is None
-        else [score(scorer, case.expected, output) for scorer in config.scorers]
-    )
-
     usage = structured_llm.usage
+    scores: list[ScoreResult] = []
+
+    for scorer in scorers:
+        match scorer:
+            case LatencyConfig():
+                scores.append(LatencyResult(latency_ms=usage.latency_ms))
+            case TokenUsageConfig():
+                scores.append(
+                    TokenUsageResult(
+                        input_tokens=usage.input_tokens, output_tokens=usage.output_tokens
+                    )
+                )
+            case ExactMatchConfig() if output is not None:
+                passed = getattr(output, scorer.field) == getattr(case.expected, scorer.field)
+                scores.append(
+                    ExactMatchResult(scorer=scorer.name, blocking=scorer.blocking, passed=passed)
+                )
+            case Judge() if output is not None:
+                scores.append(await scorer.rate(case, output, client))
 
     return CaseResult(
         id=case.id,
@@ -97,7 +130,7 @@ async def _run_case(
         output=None if output is None else output.model_dump(mode="json"),
         raw_output=usage.last_raw_output,
         scores=scores,
-        passed=error_reason is None and all(result.passed for result in scores if result.blocking),
+        passed=error_reason is None and not any(score.fails_the_case() for score in scores),
         error=error_reason,
         input_tokens=usage.input_tokens,
         output_tokens=usage.output_tokens,

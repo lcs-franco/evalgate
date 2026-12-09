@@ -8,3 +8,11 @@ scorers:
   - type: exact_match
     field: category
     blocking: true
+  - type: judge
+    field: summary
+    model: gpt-6-sol
+    prompt_version: summary-v1
+    min_rating: 3
+    blocking: true
+  - type: latency
+  - type: token_usage

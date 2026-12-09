@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 from conftest import CopyExampleFeature
-from fakes import ScriptedLLM, golden_case
+from fakes import EXAMPLE_JUDGE_MODEL, ScriptedLLM, golden_case
 
 from evalgate.errors import EvalgateConfigError
 from evalgate.run import run_feature
@@ -60,3 +60,55 @@ def test_unknown_categories_are_config_error_message(
         "'billing', 'technical', 'account' or 'general'"
     ) in message
     assert "case 1" not in message
+
+
+def test_a_judge_model_equal_to_the_feature_model_is_a_config_error(
+    copy_example_feature: CopyExampleFeature, tmp_path: Path
+) -> None:
+    config = copy_example_feature([golden_case("b-1", "One", "billing")], model=EXAMPLE_JUDGE_MODEL)
+
+    message = config_error_message(config, tmp_path / "runs")
+
+    assert (
+        f"feature.yaml: scorer 'judge:summary': the judge model must differ from the"
+        f" feature's model ({EXAMPLE_JUDGE_MODEL!r})"
+    ) in message
+
+
+@pytest.mark.parametrize("measurement", ["latency", "token_usage"])
+def test_a_blocking_latency_or_token_usage_scorer_is_a_config_error(
+    copy_example_feature: CopyExampleFeature, tmp_path: Path, measurement: str
+) -> None:
+    config = copy_example_feature(
+        [golden_case("b-1", "One", "billing")],
+        scorers=[
+            {"type": "exact_match", "field": "category"},
+            {"type": measurement, "blocking": True},
+        ],
+    )
+
+    message = config_error_message(config, tmp_path / "runs")
+
+    assert "latency and token usage are never blocking" in message
+
+
+def test_a_judge_on_a_field_that_is_not_free_text_is_a_config_error(
+    copy_example_feature: CopyExampleFeature, tmp_path: Path
+) -> None:
+    config = copy_example_feature(
+        [golden_case("b-1", "One", "billing")],
+        scorers=[
+            {
+                "type": "judge",
+                "field": "category",
+                "model": EXAMPLE_JUDGE_MODEL,
+                "prompt_version": "summary-v1",
+            }
+        ],
+    )
+
+    message = config_error_message(config, tmp_path / "runs")
+
+    assert "scorer 'judge:category': the judge rates free text, but 'category' is not a str" in (
+        message
+    )

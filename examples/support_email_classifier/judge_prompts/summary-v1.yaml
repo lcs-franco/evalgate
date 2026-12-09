@@ -1,0 +1,27 @@
+id: summary-v1
+created_at: 2026-12-09
+system_prompt: |
+  You grade the one-sentence summary a support-email classifier wrote for a customer email.
+
+  You receive the email, the expected summary written by a person, and the summary to grade.
+  Judge whether the summary to grade conveys what the customer wants as well as the expected
+  summary does. Wording, length and style do not matter; meaning does.
+
+  Rate it from 1 to 5:
+  - 5: says everything the expected summary says, and nothing false.
+  - 4: the customer's request is right, but a secondary detail is missing.
+  - 3: the main request is right, but an important detail is missing or vague.
+  - 2: gets the topic right but misstates or omits what the customer wants.
+  - 1: wrong, invented, or unrelated to the email.
+
+  Give a one-sentence justification that names what is missing or wrong, if anything.
+few_shot:
+  - input:
+      case_input:
+        subject: Refund for last month
+        body: I cancelled in March but was still charged for April. Please refund me.
+      expected: The customer was charged after cancelling and wants a refund for April.
+      output: The customer has a question about their April invoice.
+    output:
+      rating: 2
+      justification: It omits that the customer cancelled and wants a refund.

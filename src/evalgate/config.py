@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from evalgate.contracts import FeatureUnderTest
 from evalgate.errors import EvalgateConfigError, validation_error_lines
 from evalgate.files import config_error_for_file, read_yaml
-from evalgate.scorers import ScorerConfig
+from evalgate.scorers import ExactMatchConfig, JudgeConfig, ScorerConfig
 
 
 class FeatureConfig(BaseModel):
@@ -26,9 +26,25 @@ class FeatureConfig(BaseModel):
 
 def load_config(path: Path) -> FeatureConfig:
     try:
-        return FeatureConfig.model_validate(read_yaml(path))
+        config = FeatureConfig.model_validate(read_yaml(path))
     except ValidationError as error:
         raise config_error_for_file(path, validation_error_lines(error)) from None
+
+    for judge in judge_configs(config):
+        if judge.model == config.model:
+            raise config_error_for_file(
+                path,
+                [
+                    f"scorer {judge.name!r}: the judge model must differ from the feature's"
+                    f" model ({config.model!r}), or the judge favors its own style"
+                ],
+            )
+
+    return config
+
+
+def judge_configs(config: FeatureConfig) -> list[JudgeConfig]:
+    return [scorer for scorer in config.scorers if isinstance(scorer, JudgeConfig)]
 
 
 def load_feature(config: FeatureConfig, feature_dir: Path) -> FeatureUnderTest[Any, Any]:
@@ -65,11 +81,25 @@ def load_feature(config: FeatureConfig, feature_dir: Path) -> FeatureUnderTest[A
         )
 
     output_fields = feature.output_type.model_fields
-    for field in [config.category_field, *(scorer.field for scorer in config.scorers)]:
+
+    scored_fields = [
+        scorer.field
+        for scorer in config.scorers
+        if isinstance(scorer, ExactMatchConfig | JudgeConfig)
+    ]
+
+    for field in [config.category_field, *scored_fields]:
         if field not in output_fields:
             raise EvalgateConfigError(
                 f"field {field!r} is not in {feature.output_type.__name__}"
                 f" (fields: {', '.join(output_fields)})"
+            )
+
+    for judge in judge_configs(config):
+        if output_fields[judge.field].annotation is not str:
+            raise EvalgateConfigError(
+                f"scorer {judge.name!r}: the judge rates free text,"
+                f" but {judge.field!r} is not a str"
             )
 
     return feature
